@@ -3,6 +3,7 @@
 #   make k3s-server FEDORA_VERSION=44
 #   make push                  # push all images (both tags)
 FEDORA_VERSION ?= 45
+# renovate: datasource=github-releases depName=k3s-io/k3s
 K3S_VERSION    ?= v1.37.2+k3s1
 REGISTRY       ?= ghcr.io/spktra
 DATE           ?= $(shell date +%Y%m%d)

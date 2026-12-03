@@ -11,6 +11,7 @@ ARG FEDORA_VERSION=45
 ARG BASE_IMAGE=ghcr.io/spktra/fedora-bootc-base:${FEDORA_VERSION}
 
 FROM ${BASE_IMAGE} AS k3s-common
+# renovate: datasource=github-releases depName=k3s-io/k3s
 ARG K3S_VERSION=v1.37.2+k3s1
 ARG TARGETARCH
 
