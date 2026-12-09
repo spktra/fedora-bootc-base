@@ -5,7 +5,7 @@ built daily and published to `ghcr.io/spktra`.
 
 | Image | Built from | Purpose |
 | --- | --- | --- |
-| `fedora-bootc-base` | `quay.io/fedora/fedora-bootc` | tailscale, wireguard, cloud-init, vim |
+| `fedora-bootc-base` | `quay.io/fedora/fedora-bootc` | tailscale, wireguard, cloud-init, qemu-guest-agent, vim |
 | `fedora-bootc-podman` | base | podman / quadlet container host |
 | `fedora-bootc-k3s-server` | base | k3s control-plane node |
 | `fedora-bootc-k3s-agent` | base | k3s worker node |
@@ -52,6 +52,49 @@ otherwise the image is pulled from the registry. [bootc-image-builder](https://g
 itself has to run rootful, so the image is copied into root's container storage and only that step
 runs via `sudo`. `CONFIG` optionally points to a
 bootc-image-builder `config.toml` (users, SSH keys, filesystem sizes); usually cloud-init covers this.
+
+## Proxmox VE template
+
+Copy a qcow2 image to the Proxmox host (either a local `make qcow2` build or one from a
+`qcow2-*` GitHub release), then create a VM from it and turn it into a template:
+
+```sh
+qm create 9010 --name fedora-bootc-k3s-server \
+  --memory 4096 --cores 2 --cpu host \
+  --machine q35 --bios ovmf \
+  --efidisk0 local-lvm:0,efitype=4m \
+  --scsihw virtio-scsi-single \
+  --scsi0 local-lvm:0,import-from=/tmp/fedora-bootc-k3s-server-45.qcow2,discard=on,ssd=1 \
+  --ide2 local-lvm:cloudinit \
+  --net0 virtio,bridge=vmbr0 \
+  --boot order=scsi0 \
+  --serial0 socket --vga serial0 \
+  --agent enabled=1 \
+  --ostype l26
+qm template 9010
+```
+
+- `import-from` needs a size of `0` (`local-lvm:0,...`); the disk gets the size of the qcow2.
+  Grow it after cloning with `qm disk resize <vmid> scsi0 <size>`, before the first boot.
+- `--serial0 socket --vga serial0` makes the serial console the VM's display (`qm terminal <vmid>`
+  or noVNC/xterm.js in the web UI).
+- `--agent enabled=1` lets Proxmox use the qemu-guest-agent in the image (IP addresses in the
+  UI, clean shutdown, fs-freeze for backups). The agent is started by udev once the virtio
+  serial port shows up, so nothing has to be enabled in the image.
+
+Create nodes from the template with a full or linked clone and give each its own cloud-init
+settings, e.g. the k3s `config.yaml` from the next section as a snippet:
+
+```sh
+qm clone 9010 101 --name k3s-server-1 --full
+qm set 101 --ciuser core --sshkeys ~/.ssh/id_ed25519.pub --ipconfig0 ip=dhcp
+qm set 101 --cicustom user=local:snippets/k3s-server-1.yaml   # snippets must be enabled on the storage
+qm disk resize 101 scsi0 32G
+qm start 101
+```
+
+`--cicustom user=` replaces the user-data Proxmox generates, so put users and SSH keys in the
+snippet as well when using it.
 
 ## k3s nodes
 
