@@ -1,0 +1,80 @@
+---
+# qcow2 disk images are built from the already published container images, only on demand
+# or once a month. Manual runs upload short-lived workflow artifacts; the monthly run (or a
+# manual run with "release" ticked) publishes them as a GitHub release.
+name: build qcow2 images
+run-name: build qcow2 images (${{ github.event_name }})
+on:
+  workflow_dispatch:
+    inputs:
+      image:
+        description: Image to build a disk image for
+        type: choice
+        options: [k3s-server, k3s-agent, podman, base, all]
+        default: k3s-server
+      fedora_version:
+        description: Fedora version (empty = Makefile default)
+        type: string
+        default: ""
+      release:
+        description: Publish as a GitHub release
+        type: boolean
+        default: false
+  schedule:
+    # 2nd of the month, after the nightly container build has run
+    - cron: "0 4 2 * *"
+
+jobs:
+  qcow2:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: read
+    strategy:
+      fail-fast: false
+      matrix:
+        image: ${{ fromJSON((github.event_name == 'schedule' || inputs.image == 'all') && '["base","podman","k3s-server","k3s-agent"]' || format('["{0}"]', inputs.image)) }}
+    steps:
+      - name: Checkout repo
+        uses: actions/checkout@v5
+
+      - name: Install qemu-img
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends qemu-utils
+
+      - name: Log in to ghcr.io
+        run: podman login ghcr.io -u "${{ github.actor }}" --password-stdin <<< "${{ secrets.GITHUB_TOKEN }}"
+
+      - name: Build qcow2
+        run: make qcow2 IMAGE=${{ matrix.image }} COMPRESS=1 ${{ inputs.fedora_version && format('FEDORA_VERSION={0}', inputs.fedora_version) || '' }}
+
+      - name: Upload artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: qcow2-${{ matrix.image }}
+          path: output/*.qcow2
+          retention-days: 3
+          compression-level: 0 # already zstd-compressed
+
+  release:
+    needs: qcow2
+    if: github.event_name == 'schedule' || inputs.release
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - name: Download artifacts
+        uses: actions/download-artifact@v4
+        with:
+          pattern: qcow2-*
+          path: output
+          merge-multiple: true
+
+      - name: Create release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          tag="qcow2-$(date +%Y%m%d)"
+          gh release create "$tag" output/*.qcow2 \
+            --repo "${{ github.repository }}" \
+            --title "qcow2 disk images $(date +%Y-%m-%d)" \
+            --notes "zstd-compressed qcow2 disk images built from the published \`ghcr.io/spktra/fedora-bootc-*\` images."
