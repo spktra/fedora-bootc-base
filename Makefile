@@ -1,7 +1,7 @@
 # Build the bootc images locally or in CI.
 #   make                       # build all images for FEDORA_VERSION
 #   make k3s-server FEDORA_VERSION=44
-#   make push                  # push all images (both tags)
+#   make push                  # push all images (all tags)
 #   make qcow2 IMAGE=k3s-server  # build output/fedora-bootc-k3s-server-<ver>.qcow2
 #   make qcow2 COMPRESS=1        # same, zstd-compressed inside the qcow2 (needs qemu-img)
 FEDORA_VERSION ?= 45
@@ -24,8 +24,14 @@ PREFIX := $(REGISTRY)/fedora-bootc
 IMAGES := base podman k3s-server k3s-agent
 BASE   := $(PREFIX)-base:$(FEDORA_VERSION)
 
+# Tags: <fedora> and <fedora>-<date> for every image, plus <fedora>-<k3s version> for the k3s
+# images. '+' is not allowed in tags, so v1.37.2+k3s1 becomes v1.37.2-k3s1.
+K3S_TAG  := $(subst +,-,$(K3S_VERSION))
+tag_list  = $(FEDORA_VERSION) $(FEDORA_VERSION)-$(DATE) \
+            $(if $(filter k3s-%,$(1)),$(FEDORA_VERSION)-$(K3S_TAG))
+tags      = $(foreach t,$(call tag_list,$(1)),-t $(PREFIX)-$(1):$(t))
+
 BUILD = $(PODMAN) build --build-arg FEDORA_VERSION=$(FEDORA_VERSION)
-tags  = -t $(PREFIX)-$(1):$(FEDORA_VERSION) -t $(PREFIX)-$(1):$(FEDORA_VERSION)-$(DATE)
 
 .PHONY: all $(IMAGES) push qcow2
 all: $(IMAGES)
@@ -41,11 +47,8 @@ k3s-server k3s-agent: base
 		--target $@ $(call tags,$@) k3s
 
 push:
-	for image in $(IMAGES); do \
-		for tag in $(FEDORA_VERSION) $(FEDORA_VERSION)-$(DATE); do \
-			$(PODMAN) push $(PREFIX)-$$image:$$tag || exit 1; \
-		done; \
-	done
+	$(foreach image,$(IMAGES),$(foreach t,$(call tag_list,$(image)),\
+		$(PODMAN) push $(PREFIX)-$(image):$(t) &&)) true
 
 # Images are built and pulled with rootless podman. bootc-image-builder itself must run rootful
 # (it needs loop devices and mounts), so the image is copied from the rootless storage into root's

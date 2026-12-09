@@ -11,6 +11,9 @@ built daily and published to `ghcr.io/spktra`.
 | `fedora-bootc-k3s-agent` | base | k3s worker node |
 
 Each image is tagged `<fedora version>` and `<fedora version>-<YYYYMMDD>`, e.g. `fedora-bootc-k3s-server:45-20261203`.
+The k3s images are also tagged `<fedora version>-<k3s version>`, with the `+` of the k3s version
+replaced by `-` (not allowed in tags), e.g. `fedora-bootc-k3s-server:45-v1.37.2-k3s1`. That tag
+moves to each new build with the same k3s version; use the dated tag to pin an exact build.
 
 ## Layout
 
