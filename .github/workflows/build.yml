@@ -20,7 +20,6 @@ jobs:
       fail-fast: false
       matrix:
         fedora_version:
-          - 44
           - 45
     env:
       FEDORA_VERSION: ${{ matrix.fedora_version }}
