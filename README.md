@@ -35,6 +35,24 @@ make k3s-server FEDORA_VERSION=44
 make K3S_VERSION=v1.37.3+k3s1 k3s-agent
 ```
 
+## Building a qcow2 disk image
+
+```sh
+make qcow2 IMAGE=k3s-server                    # -> output/fedora-bootc-k3s-server-45.qcow2
+make qcow2 IMAGE=k3s-server COMPRESS=1         # zstd-compressed qcow2 (needs qemu-img)
+make qcow2 IMAGE=podman ROOTFS=btrfs CONFIG=config.toml
+```
+
+In CI, the `build qcow2 images` workflow builds compressed disk images from the published container
+images. Run it manually to get workflow artifacts (kept 3 days), or tick `release` to publish a
+GitHub release. It also runs on the 2nd of every month and publishes a release.
+
+Images are built and pulled with rootless podman: a local `make <image>` build is used if present,
+otherwise the image is pulled from the registry. [bootc-image-builder](https://github.com/osbuild/bootc-image-builder)
+itself has to run rootful, so the image is copied into root's container storage and only that step
+runs via `sudo`. `CONFIG` optionally points to a
+bootc-image-builder `config.toml` (users, SSH keys, filesystem sizes); usually cloud-init covers this.
+
 ## k3s nodes
 
 - The k3s binary (pinned by `K3S_VERSION`, checksum verified) lives in `/usr/bin`, so it is
