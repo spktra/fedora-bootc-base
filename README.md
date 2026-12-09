@@ -135,6 +135,97 @@ runcmd:
 
 Additional servers use `server:` + `token:` like an agent, but enable `k3s` instead of `k3s-agent`.
 
+Both k3s images ship `/usr/lib/NetworkManager/conf.d/90-k3s-unmanaged.conf`, which keeps
+NetworkManager away from CNI and tailscale interfaces (`cilium_*`, `lxc*`, `veth*`, `cni*`,
+`flannel*`, `tailscale*`).
+
+### Bootstrapping Cilium, then handing it to Argo CD
+
+Until a CNI is installed, nodes stay `NotReady` and pods fail with
+`cni plugin not initialized`. Cilium is **not** part of the image: it is cluster configuration
+that Argo CD should own. Content under `/var` (such as k3s's `server/manifests`) is also only
+copied in on first install and never updated by `bootc upgrade`.
+
+Don't bootstrap Cilium with a k3s `HelmChart` manifest either. k3s keeps re-applying it and would
+fight with Argo CD, and deleting the `HelmChart` later runs `helm uninstall`, which removes the
+cluster network.
+
+1. **Install Cilium once with Helm** on the first server, after k3s is up:
+
+   ```sh
+   # where k3s's containerd expects CNI config and binaries (has changed between k3s releases)
+   grep -E 'bin_dir|conf_dir' /var/lib/rancher/k3s/agent/etc/containerd/config.toml
+
+   helm repo add cilium https://helm.cilium.io
+   helm install cilium cilium/cilium --version <version> -n kube-system -f cilium-values.yaml
+   ```
+
+   ```yaml
+   # cilium-values.yaml: keep this file in the Argo CD repo, it is reused in step 3
+   kubeProxyReplacement: true
+   # no kube-proxy, so Cilium cannot reach the API server through the service IP
+   k8sServiceHost: k3s.example.lan   # reachable from every node, never 127.0.0.1
+   k8sServicePort: 6443
+   ipam:
+     mode: kubernetes                # use k3s's pod CIDRs (10.42.0.0/16)
+   cni:
+     confPath: /var/lib/rancher/k3s/agent/etc/cni/net.d   # conf_dir from above
+     binPath: /var/lib/rancher/k3s/data/cni               # bin_dir from above
+   operator:
+     replicas: 1                     # raise with more servers
+   hubble:
+     tls:
+       auto:
+         # the default (helm) generates new certificates on every render,
+         # which Argo CD shows as a permanent diff
+         method: cronJob
+   ```
+
+   Wait until the nodes become `Ready` (`kubectl get nodes`).
+
+2. **Install Argo CD.** Its pods need a working CNI, so this has to happen after step 1.
+
+3. **Let Argo CD adopt Cilium** with an `Application` that uses the **same chart version,
+   release name, namespace and values**, so the first sync changes nothing:
+
+   ```yaml
+   apiVersion: argoproj.io/v1alpha1
+   kind: Application
+   metadata:
+     name: cilium
+     namespace: argocd
+   spec:
+     project: default
+     sources:
+       - repoURL: https://helm.cilium.io
+         chart: cilium
+         targetRevision: <version>
+         helm:
+           releaseName: cilium
+           valueFiles:
+             - $values/cilium/values.yaml
+       - repoURL: <your gitops repo>
+         targetRevision: main
+         ref: values
+     destination:
+       server: https://kubernetes.default.svc
+       namespace: kube-system
+     syncPolicy:
+       syncOptions:
+         - ServerSideApply=true
+   ```
+
+   Check that the first sync shows no unexpected changes before turning on automated sync.
+
+4. **Delete the Helm release record.** Argo CD renders the chart itself and does not use Helm
+   releases, so this secret is only clutter (and `helm upgrade` must not be used any more):
+
+   ```sh
+   kubectl -n kube-system delete secret -l owner=helm,name=cilium
+   ```
+
+From then on, Cilium upgrades and value changes go through Git only.
+
 ### Updates and reboots
 
 On k3s nodes, `bootc-fetch-apply-updates.timer` only **downloads and stages** new images
